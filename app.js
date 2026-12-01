@@ -49,11 +49,43 @@ function navLabels() {
   document.title = 'Be My Coach';
   $('#brand').textContent = 'Be My Coach';
 }
-async function go(r, arg) {
+// screens are kept in the browser history (#route) so the back button stays inside the app
+async function go(r, arg, fromHistory) {
+  if (r === 'mark' && !work) r = 'capture';
+  if (!fromHistory) {
+    const st = { r, arg: arg ?? null }, h = '#' + r + (arg != null ? '/' + arg : '');
+    const H = window.history;
+    if (!H.state || !H.state.r) H.replaceState(st, '', h);
+    else if (H.state.r !== r || H.state.arg !== st.arg) H.pushState(st, '', h);
+  }
   curRoute = r; curArg = arg; stopAll();
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.go === (TAB[r] || r)));
   window.scrollTo(0, 0);
   await routes[r](arg);
+  paintJob();
+}
+window.addEventListener('popstate', e => { const st = e.state; if (!st || !st.r || !routes[st.r]) return; go(profile ? st.r : 'setup', st.arg ?? undefined, true); });
+// leaving the page (reload / close) while an analysis runs asks first
+window.addEventListener('beforeunload', e => { if (job && job.running) { e.preventDefault(); e.returnValue = ''; } });
+
+// ---------- analysis job (survives moving between tabs) ----------
+let job = null;   // { running, name, pct, text, err, ready }
+function paintJob() {
+  const onCap = curRoute === 'capture';
+  const pr = $('#prog');
+  if (pr && job) {
+    pr.classList.remove('hide');
+    if (job.running) { $('#pt').textContent = job.text; $('#pb').style.width = job.pct + '%'; $('#ps').textContent = L('このままお待ちください(30秒〜2分)。画面を閉じないでください。ほかのタブを見ていても分析は続きます。', '이대로 기다려 주세요(30초~2분). 화면을 닫지 마세요. 다른 탭을 봐도 분석은 계속돼요.'); }
+    const pk = $('#pick'), cb = $('#camb'); if (pk) pk.disabled = !!job.running; if (cb) cb.disabled = !!job.running;
+  }
+  let bar = document.getElementById('jobbar');
+  const show = job && !onCap && !(job.ready && curRoute === 'mark');
+  if (!show) { if (bar) bar.remove(); return; }
+  if (!bar) { bar = document.createElement('button'); bar.id = 'jobbar'; bar.onclick = () => { if (job && job.ready) { job = null; go('mark'); } else go('capture'); }; document.body.appendChild(bar); }
+  bar.className = job.err ? 'err' : job.ready ? 'ok' : '';
+  bar.textContent = job.err ? L(`⚠ ${job.name}の分析ができませんでした · 理由を見る`, `⚠ ${job.name} 분석을 하지 못했어요 · 이유 보기`)
+    : job.ready ? L(`✓ ${job.name}の分析が終わりました · 結果を見る`, `✓ ${job.name} 분석이 끝났어요 · 결과 보기`)
+    : L(`⏳ ${job.name}を分析中… ${job.pct}% · 見る`, `⏳ ${job.name} 분석 중… ${job.pct}% · 보기`);
 }
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => go(profile ? b.dataset.go : 'setup'));
 $('#langbtn').onclick = () => { setLang(lang === 'ja' ? 'ko' : 'ja'); navLabels(); go(curRoute, curArg); };
@@ -68,7 +100,9 @@ async function setup() {
     level: [['beg', L('初級', '초급'), L('サーブがまだ安定しない', '서브가 아직 불안정')], ['mid', L('中級', '중급'), L('試合でサーブが入る', '경기에서 서브가 들어감')]],
   };
   const chips = key => `<div class="row" data-k="${key}">${opt[key].map(([v, t, sub]) => `<button class="chip ${p[key] === v ? 'on' : ''}" data-v="${v}">${t}${sub ? `<small>${sub}</small>` : ''}</button>`).join('')}</div>`;
-  app.innerHTML = `<h1>${first ? L('はじめに3つだけ教えてください', '시작 전에 3가지만 알려 주세요') : L('プロフィール', '내 정보')}</h1>
+  const intro = first ? `<div class="card hero"><div class="k">Be My Coach</div><div class="t">${L('テニスのフォームを動画で見て、今週直すところを1つ教えるコーチアプリです', '테니스 자세를 영상으로 보고, 이번 주에 고칠 곳 1개를 알려 주는 코치 앱이에요')}</div>
+  <ol class="steps"><li><b>1</b>${L('サーブ・フォア・バックを横から撮る', '서브·포핸드·백핸드를 옆에서 찍기')}</li><li><b>2</b>${L('今週直すところ1つと毎日の練習メニュー', '이번 주 고칠 곳 1개와 매일 연습 메뉴')}</li><li><b>3</b>${L('1週間後に撮り直して前回と比べる', '1주일 뒤 다시 찍어 지난번과 비교')}</li></ol></div>` : '';
+  app.innerHTML = `${intro}<h1>${first ? L('はじめに3つだけ教えてください', '시작 전에 3가지만 알려 주세요') : L('プロフィール', '내 정보')}</h1>
   <div class="card"><label class="f">${L('① ラケットを持つ手', '① 라켓을 드는 손')}</label>${chips('hand')}
   <label class="f">${L('② レベル', '② 레벨')}</label>${chips('level')}
   <label class="f">${L('③ コートに行く曜日(いくつでも)', '③ 코트에 가는 요일 (여러 개 가능)')}</label><div class="row" data-k="court">${WD().map((w, i) => `<button class="chip day ${p.court.includes(i) ? 'on' : ''}" data-v="${i}">${w}</button>`).join('')}</div>
@@ -89,7 +123,7 @@ let hasRec = {};   // which motions already have a record (shown as a dot on the
 const motionChips = () => `<div class="row mot" id="mot">${Object.values(MOTIONS).map(m => `<button class="chip ${m.id === motion ? 'on' : ''}" data-m="${m.id}">${m.name()}${hasRec[m.id] ? '<i class="dot"></i>' : ''}</button>`).join('')}</div>`;
 // one line per other motion that has a task, so all weekly tasks are visible from Home
 const otherTasks = all => { const rows = Object.values(MOTIONS).filter(m => m.id !== motion).map(m => { const l = all.filter(x => motionOf(x).id === m.id).pop(); return l ? `<button class="oth" data-m="${m.id}"><b>${m.name()}</b>：${esc(taskShort(l))}<span>›</span></button>` : ''; }).join(''); return rows ? `<h2>${L('ほかの動きの課題', '다른 동작의 과제')}</h2><div id="oth">${rows}</div>` : ''; };
-function bindMotion() { const pick = e => { const b = e.target.closest('[data-m]'); if (!b || b.dataset.m === motion) return; motion = b.dataset.m; S.set('motion', motion); go(curRoute, curArg); }; for (const id of ['#mot', '#oth']) { const el = $(id); if (el) el.onclick = pick; } }
+function bindMotion() { const pick = e => { const b = e.target.closest('[data-m]'); if (!b || b.dataset.m === motion) return; if (job && job.running) return alertBox(L('分析が終わるまで動作は切り替えられません。', '분석이 끝날 때까지 동작을 바꿀 수 없어요.')); motion = b.dataset.m; S.set('motion', motion); go(curRoute, curArg); }; for (const id of ['#mot', '#oth']) { const el = $(id); if (el) el.onclick = pick; } }
 const taskMsg = s => s.task === 'keep' ? L('大きく直すところは見当たりません。同じリズムで繰り返して、体に覚えさせましょう。', '크게 고칠 곳은 보이지 않아요. 같은 리듬으로 반복해서 몸에 익혀요.') : motionOf(s).items[s.task].msg(s.metrics[s.task]);
 
 // ---------- schedule pieces ----------
@@ -160,6 +194,8 @@ async function capture() {
   $('#pick').onclick = () => $('#file').click();
   const cb = $('#camb'); if (cb) cb.onclick = () => openCamera({ onPick: () => $('#file') && $('#file').click(), kind: motion, hand: profile.hand, name: M.name(), unit: M.unit(), onDone: blob => { if (curRoute !== 'capture' || !blob) return; if (work && work.video) { URL.revokeObjectURL(work.video.src); work.video.remove(); work = null; } analyse(E.makeVideo(blob)); } });
   bindEngineCard(); bindMotion();
+  if (job && job.err) showFail();
+  if (job && job.ready) { job = null; go('mark'); return; }
   // the video element must be created inside this tap handler (iOS)
   $('#file').onchange = e => { const f = e.target.files[0]; if (!f) return; if (work && work.video) { URL.revokeObjectURL(work.video.src); work.video.remove(); work = null; } analyse(E.makeVideo(f)); };
 }
@@ -187,18 +223,15 @@ function bindEngineCard() {
   if (E.engineState.phase === 'idle' || E.engineState.phase === 'error') E.loadEngine().catch(() => {});
 }
 async function analyse(vEl) {
-  const pb = $('#pb'), pt = $('#pt'), ps = $('#ps');
-  $('#prog').classList.remove('hide'); $('#pick').disabled = true; if ($('#camb')) $('#camb').disabled = true; $('#prog').scrollIntoView({ block: 'center' });
-  const wait = L('このままお待ちください(30秒〜2分)。画面を閉じないでください。', '이대로 기다려 주세요(30초~2분). 화면을 닫지 마세요.');
+  const setJ = (pct, text) => { job = { running: true, name: MOTIONS[motion].name(), pct, text }; paintJob(); };
+  setJ(0, E.engineState.phase === 'ready' ? L('分析を始めます…', '분석을 시작해요…') : L('準備ができ次第、分析を始めます…', '준비가 끝나면 바로 분석을 시작해요…'));
+  $('#prog') && $('#prog').scrollIntoView({ block: 'center' });
   try {
-    pt.textContent = E.engineState.phase === 'ready' ? L('分析を始めます…', '분석을 시작해요…') : L('準備ができ次第、分析を始めます…', '준비가 끝나면 바로 분석을 시작해요…');
-    ps.textContent = wait;
     await E.loadEngine();
     $('#eng') && $('#eng').classList.add('hide');
-    pt.textContent = L('動画を読み込み中…', '영상을 불러오는 중…');
+    setJ(0, L('動画を読み込み中…', '영상을 불러오는 중…'));
     const video = await E.openVideo(vEl);
-    const tr = await E.trackPose(video, FPS, f => { const pc = Math.round(f * 100); pb.style.width = pc + '%'; pt.textContent = L(`フォームを読み取り中… ${pc}%`, `자세를 읽는 중… ${pc}%`); });
-    pb.style.width = '100%';
+    const tr = await E.trackPose(video, FPS, f => { const pc = Math.round(f * 100); setJ(pc, L(`フォームを読み取り中… ${pc}%`, `자세를 읽는 중… ${pc}%`)); });
     const r = motion === 'serve' ? E.findServes(tr, profile.hand) : E.findStrokes(tr, profile.hand, motion);
     work = { video, tr, ...r, motion, sel: r.serves.map(() => true) };
     if (tr.detectRate < 0.5) return failBox(L('人がうまく映っていませんでした。全身が大きく映るように撮り直してください。', '사람이 잘 잡히지 않았어요. 온몸이 크게 나오게 다시 찍어 주세요.'));
@@ -210,10 +243,23 @@ async function analyse(vEl) {
     // swings that look like the other stroke (forehand vs backhand) are left out, as long as some match
     if (motion !== 'serve' && r.serves.some(x => x.type === motion)) { let k = 0; r.serves.forEach((x, i) => { if (x.type && x.type !== motion) { work.sel[i] = false; k++; } }); work.dropped = k; }
     if (!r.serves.length) return failBox(motion === 'serve' ? L('サーブが見つかりませんでした。トスの腕が頭より上まで映っているか確認してください。', '서브를 찾지 못했어요. 토스하는 팔이 머리 위까지 화면에 나오는지 확인해 주세요.') : L('スイングが見つかりませんでした。真横から、ラケットを持つ手が映るように撮ってください。', '스윙을 찾지 못했어요. 바로 옆에서, 라켓 든 손이 보이게 찍어 주세요.'));
-    go('mark');
+    if (curRoute === 'capture') { job = null; go('mark'); }
+    else { job = { ready: true, name: MOTIONS[motion].name() }; paintJob(); }
   } catch (e) { failBox(L('分析できませんでした：', '분석하지 못했어요: ') + e.message); console.error(e); }
 }
-function failBox(t) { const b = $('#pick'); if (b) b.disabled = false; if ($('#camb')) $('#camb').disabled = false; const pt = $('#pt'); if (pt) { pt.textContent = L('分析できませんでした', '분석하지 못했어요'); $('#ps').textContent = ''; } alertBox(t); }
+// a failed analysis is shown on the capture screen; from another tab, a bar points back to it
+function failBox(t) {
+  job = { err: t, name: MOTIONS[motion].name() };
+  if (curRoute === 'capture') showFail(); else paintJob();
+}
+function showFail() {
+  if (!job || !job.err) return;
+  const t = job.err; job = null;
+  const b = $('#pick'); if (b) b.disabled = false; if ($('#camb')) $('#camb').disabled = false;
+  const pr = $('#prog'); if (pr) pr.classList.remove('hide');
+  const pt = $('#pt'); if (pt) { pt.textContent = L('分析できませんでした', '분석하지 못했어요'); $('#ps').textContent = ''; $('#pb').style.width = '0%'; }
+  alertBox(t);
+}
 
 // ---------- mark (serve confirmation) ----------
 async function frameAt(i, w, hl, after, noSkel) {
