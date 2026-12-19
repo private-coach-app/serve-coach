@@ -3,7 +3,7 @@ import { L, lang, setLang, WD } from './i18n.js';
 import { PHASES, animateIdeal } from './ideal.js';
 import { correct, playFix } from './fix.js';
 import { openCamera, cameraSupported } from './cam.js';
-import { MOTIONS, motionOf, LABEL, CMP, WARMUP, RULES_V, fin, judgeAll, fixOrder, pickTask, jointsFor, makeSchedule, filmDay, compare, wd, ymd, dayDiff } from './rules.js';
+import { MOTIONS, motionOf, LABEL, CMP, WARMUP, RULES_V, ANGLE_NOTE, fin, judgeAll, fixOrder, pickTask, jointsFor, makeSchedule, filmDay, compare, wd, ymd, dayDiff } from './rules.js';
 
 const $ = s => document.querySelector(s);
 const app = $('#app');
@@ -36,6 +36,8 @@ const S = {
 };
 
 let profile = null, work = null, curRoute = 'home', curArg = null, motion = 'serve';
+// several videos picked at once are analysed one after another and folded into one result for the day
+let queue = [], batch = { i: 1, n: 1, id: null };
 let stops = [];                                   // running animations of the current screen
 const stopAll = () => { stops.forEach(f => { try { f(); } catch {} }); stops = []; };
 
@@ -147,7 +149,7 @@ async function home() {
   const all = await S.sessions(); if (curRoute !== 'home') return; hasRec = {}; all.forEach(x => { hasRec[motionOf(x).id] = true; }); const M = MOTIONS[motion], ss = all.filter(x => motionOf(x).id === motion), last = ss[ss.length - 1];
   if (!last) {
     app.innerHTML = `${motionChips()}<h1>${all.length ? L(`${M.name()}はまだ分析していません`, `${M.name()}는 아직 분석 전이에요`) : L(`${M.name()}を分析しましょう`, `${M.name()}를 분석해 볼까요?`)}</h1>
-    <div class="card hero"><div class="k">${L('用意するもの', '준비물')}</div><div class="t">${L(`横から撮った${M.name()}の動画1本`, `옆에서 찍은 ${M.name()} 영상 1개`)}</div><div class="hs">${L(`${M.name()}が3〜5${M.unit()}入った20〜60秒の動画がおすすめです。`, `${M.name()} 3~5${M.unit()}가 들어간 20~60초 영상을 추천해요.`)}</div></div>
+    <div class="card hero"><div class="k">${L('用意するもの', '준비물')}</div><div class="t">${L(`横から撮った${M.name()}の動画(1本でも数本でも)`, `옆에서 찍은 ${M.name()} 영상 (1개도 여러 개도 OK)`)}</div><div class="hs">${L(`${M.name()}が3〜5${M.unit()}入った20〜60秒の動画がおすすめです。`, `${M.name()} 3~5${M.unit()}가 들어간 20~60초 영상을 추천해요.`)}</div></div>
     <button class="btn ball" id="go">${L('動画を選んで分析する', '영상 고르고 분석하기')}</button>
     ${otherTasks(all)}
     <div class="note">${L('できること：フォーム分析 → 今週直すところを1つ → 毎日の練習メニュー → 1週間後に撮り直して比べる', '할 수 있는 것: 자세 분석 → 이번 주 고칠 곳 1개 → 매일 연습 메뉴 → 1주일 뒤 다시 찍어 비교')}</div>`;
@@ -185,19 +187,20 @@ async function capture() {
   <li>${isS ? L('頭の上のボールから足先まで、<b>全身</b>を入れる', '머리 위 공부터 발끝까지 <b>온몸</b>이 나오게') : L('頭から足先まで<b>全身</b>を入れる(左右に少し余裕を)', '머리부터 발끝까지 <b>온몸</b>이 나오게 (좌우로 조금 여유 있게)')}</li>
   <li>${L('自分のカメラアプリで撮るときは<b>ふつうの動画</b>で(スローモーションは使えません)', '폰 카메라 앱으로 찍을 땐 <b>일반 동영상</b>으로 (슬로모션은 쓸 수 없어요)')}</li>
   <li>${isS ? L('サーブを<b>3〜5本</b>', '서브 <b>3~5개</b>') : L(`${M.name()}を<b>3〜5回</b>(ボールを軽く投げてもらって打つか、ボールなしの素振りでもOK)`, `${M.name()}를 <b>3~5회</b> (공을 가볍게 던져 주면 치거나, 공 없이 빈 스윙도 OK)`)}</li></ol></div>
-  <input type="file" id="file" accept="video/*" class="hide">
+  <input type="file" id="file" accept="video/*" multiple class="hide">
   ${cameraSupported() ? `<button class="btn ball" id="camb">${L('📷 ガイド付きカメラで撮る', '📷 가이드 카메라로 찍기')}</button><p class="sub c">${L(`立ち位置のガイドが出て、3${M.unit()}打つと自動で止まります。`, `서는 위치 가이드가 나오고, 3${M.unit()} 치면 자동으로 멈춰요.`)}</p>` : ''}
   <button class="btn ${cameraSupported() ? 'ghost' : 'ball'}" id="pick">${L('撮ってある動画を選ぶ', '찍어 둔 영상 고르기')}</button>
+  <p class="sub c">${L('動画は何本でも選べます。同じ日に撮った動画は、まとめて1つの結果にします。', '영상은 여러 개 고를 수 있어요. 같은 날 찍은 영상은 모아서 하나의 결과로 만들어요.')}</p>
   <p class="sub c">🔒 ${L('動画はこのスマホの中だけで分析します。どこにも送信されません。', '영상은 이 폰 안에서만 분석해요. 어디로도 전송되지 않아요.')}</p>
   <div id="eng" class="card"><b id="et"></b><div class="bar"><i id="eb"></i></div><div class="msg" id="es"></div><button class="btn ghost hide" id="retry">${L('もう一度試す', '다시 시도')}</button></div>
   <div id="prog" class="card hide"><b id="pt"></b><div class="bar"><i id="pb"></i></div><div class="msg" id="ps"></div></div>`;
   $('#pick').onclick = () => $('#file').click();
-  const cb = $('#camb'); if (cb) cb.onclick = () => openCamera({ onPick: () => $('#file') && $('#file').click(), kind: motion, hand: profile.hand, name: M.name(), unit: M.unit(), onDone: blob => { if (curRoute !== 'capture' || !blob) return; if (work && work.video) { URL.revokeObjectURL(work.video.src); work.video.remove(); work = null; } analyse(E.makeVideo(blob)); } });
+  const cb = $('#camb'); if (cb) cb.onclick = () => openCamera({ onPick: () => $('#file') && $('#file').click(), kind: motion, hand: profile.hand, name: M.name(), unit: M.unit(), onDone: blob => { if (curRoute !== 'capture' || !blob) return; dropWork(); queue = []; batch = { i: 1, n: 1, id: null }; analyse(E.makeVideo(blob)); } });
   bindEngineCard(); bindMotion();
   if (job && job.err) showFail();
   if (job && job.ready) { job = null; go('mark'); return; }
   // the video element must be created inside this tap handler (iOS)
-  $('#file').onchange = e => { const f = e.target.files[0]; if (!f) return; if (work && work.video) { URL.revokeObjectURL(work.video.src); work.video.remove(); work = null; } analyse(E.makeVideo(f)); };
+  $('#file').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; if (!fs.length) return; dropWork(); const vs = fs.map(f => E.makeVideo(f)); queue = vs.slice(1); batch = { i: 1, n: vs.length, id: null }; analyse(vs[0]); };
 }
 function bindEngineCard() {
   const mb = b => (b / 1048576).toFixed(1);
@@ -222,8 +225,10 @@ function bindEngineCard() {
   $('#retry').onclick = () => { E.loadEngine().catch(() => {}); };
   if (E.engineState.phase === 'idle' || E.engineState.phase === 'error') E.loadEngine().catch(() => {});
 }
+function dropWork() { if (work && work.video) { URL.revokeObjectURL(work.video.src); work.video.remove(); } work = null; }
 async function analyse(vEl) {
-  const setJ = (pct, text) => { job = { running: true, name: MOTIONS[motion].name(), pct, text }; paintJob(); };
+  const vn = batch.n > 1 ? L(`(動画${batch.i}/${batch.n})`, `(영상 ${batch.i}/${batch.n})`) : '';
+  const setJ = (pct, text) => { job = { running: true, name: MOTIONS[motion].name() + vn, pct, text: text + vn }; paintJob(); };
   setJ(0, E.engineState.phase === 'ready' ? L('分析を始めます…', '분석을 시작해요…') : L('準備ができ次第、分析を始めます…', '준비가 끝나면 바로 분석을 시작해요…'));
   $('#prog') && $('#prog').scrollIntoView({ block: 'center' });
   try {
@@ -249,6 +254,8 @@ async function analyse(vEl) {
 }
 // a failed analysis is shown on the capture screen; from another tab, a bar points back to it
 function failBox(t) {
+  if (batch.n > 1) t = L(`動画${batch.i}/${batch.n}：`, `영상 ${batch.i}/${batch.n}: `) + t + (batch.id ? L('(それまでの動画の結果は保存されています)', '(그 전 영상의 결과는 저장돼 있어요)') : '') + (queue.length ? L(`残り${queue.length}本は分析していません。`, ` 남은 ${queue.length}개는 분석하지 않았어요.`) : '');
+  queue.forEach(v => { URL.revokeObjectURL(v.src); v.remove(); }); queue = [];
   job = { err: t, name: MOTIONS[motion].name() };
   if (curRoute === 'capture') showFail(); else paintJob();
 }
@@ -270,10 +277,16 @@ async function frameAt(i, w, hl, after, noSkel) {
 async function mark() {
   if (!work) return go('capture');
   const n = work.serves.length, M = MOTIONS[work.motion], isS = work.motion === 'serve';
-  app.innerHTML = `<h1>${L(`${M.name()}を${n}${M.unit()}見つけました`, `${M.name()} ${n}${M.unit()}를 찾았어요`)}</h1>
-  <p class="sub">${isS ? L('打つ直前の場面です。サーブではない場面が混ざっていたら、選んで外してください。', '치기 직전 장면이에요. 서브가 아닌 장면이 섞여 있으면 골라서 빼 주세요.') : L('ボールに当たる前後の場面です。違う動きが混ざっていたら、選んで外してください。', '공을 치는 앞뒤 장면이에요. 다른 동작이 섞였으면 골라서 빼 주세요.')}</p>
+  // a record of the same motion from today that keeps each rep can take these reps too
+  const td = batch.id ? null : (await S.sessions()).filter(x => motionOf(x).id === work.motion && x.date === ymd() && Array.isArray(x.reps)).pop();
+  if (curRoute !== 'mark') return;
+  const mergeBox = batch.id ? `<div class="note">${L(`動画${batch.i}/${batch.n}です。前の動画とまとめて1つの結果にします。`, `영상 ${batch.i}/${batch.n}이에요. 앞 영상과 모아서 하나의 결과로 만들어요.`)}</div>`
+    : td ? `<label class="multi card"><input type="checkbox" id="mrg" checked><span>${L(`今日の${M.name()}の記録(${td.n}${M.unit()})とまとめて、1つの結果にする`, `오늘 ${M.name()} 기록(${td.n}${M.unit()})과 모아서 하나의 결과로 만들기`)}<span class="msg blk">${L('チェックを外すと、別の記録として保存します。', '체크를 풀면 따로 된 기록으로 저장해요.')}</span></span></label>` : '';
+  app.innerHTML = `${batch.n > 1 ? `<p class="sub">${L(`動画${batch.i}/${batch.n}`, `영상 ${batch.i}/${batch.n}`)}</p>` : ''}<h1>${L(`${M.name()}を${n}${M.unit()}見つけました`, `${M.name()} ${n}${M.unit()}를 찾았어요`)}</h1>
+  <p class="sub">${isS ? L('ラケットを担いでひざがいちばん曲がった場面です(ひじ・ひざの角度はこの場面で測ります)。サーブではない場面が混ざっていたら、選んで外してください。', '라켓을 메고 무릎이 가장 굽은 장면이에요 (팔꿈치·무릎 각도는 이 장면에서 재요). 서브가 아닌 장면이 섞여 있으면 골라서 빼 주세요.') : L('ボールに当たる前後の場面です。違う動きが混ざっていたら、選んで外してください。', '공을 치는 앞뒤 장면이에요. 다른 동작이 섞였으면 골라서 빼 주세요.')}</p>
   ${work.dropped ? `<div class="note">${L(`${M.name()}ではなさそうなスイングを${work.dropped}回、外してあります(選び直せます)。`, `${M.name()}가 아닌 것 같은 스윙 ${work.dropped}회를 빼 두었어요 (다시 넣을 수 있어요).`)}</div>` : ''}
   ${work.ctx.slow ? `<div class="note">${L('スローモーションの動画のようです。時間に関する項目は今回は測れません。', '슬로모션 영상인 것 같아요. 시간과 관련된 항목은 이번엔 잴 수 없어요.')}</div>` : ''}
+  ${mergeBox}
   <div class="serves" id="sv"></div>
   <div id="adjw" class="card hide"><div class="bigw"><canvas id="big"></canvas></div>
   <button class="btn ghost" id="tog"></button>
@@ -283,7 +296,8 @@ async function mark() {
   $('#ok').onclick = async () => {
     if (!work.sel.some(Boolean)) return alertBox(L('場面を1つ以上残してください。', '장면을 하나 이상 남겨 주세요.'));
     const b = $('#ok'); if (b.disabled) return; b.disabled = true; b.textContent = L('結果を作っています…', '결과를 만드는 중…');
-    try { await buildSession(); } catch (e) { b.disabled = false; b.textContent = L('この内容で結果を見る', '이대로 결과 보기'); alertBox(e.message); console.error(e); }
+    const into = batch.id || ($('#mrg') && $('#mrg').checked && td ? td.id : null);
+    try { await buildSession(into); } catch (e) { b.disabled = false; b.textContent = L('この内容で結果を見る', '이대로 결과 보기'); alertBox(e.message); console.error(e); }
   };
   const sv = $('#sv'); let cur = 0, busy = false;
   const paintSel = () => { sv.querySelectorAll('.s').forEach((x, j) => { x.classList.toggle('on', j === cur); x.classList.toggle('off', !work.sel[j]); }); $('#tog').textContent = work.sel[cur] ? L(`#${cur + 1} この場面を使わない`, `#${cur + 1} 이 장면 빼기`) : L(`#${cur + 1} この場面を使う(今は外しています)`, `#${cur + 1} 이 장면 다시 넣기 (지금은 뺐어요)`); };
@@ -301,11 +315,16 @@ async function mark() {
 }
 const med = a => { const s = a.filter(fin).sort((x, y) => x - y); return s.length ? (s.length % 2 ? s[s.length >> 1] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : NaN; };
 
-async function buildSession() {
+async function buildSession(intoId) {
   const used = work.serves.filter((_, i) => work.sel[i]), ctx = work.ctx, M = MOTIONS[work.motion];
-  const metrics = {}; for (const k of M.order) metrics[k] = med(used.map(s => s[k]));
+  const ss = (await S.sessions()).filter(x => motionOf(x).id === M.id), today = ymd();
+  // same-day merge: every rep from every video of the day counts, and the result is the median over all of them
+  const base = intoId ? ss.find(x => x.id === intoId && Array.isArray(x.reps)) : null;
+  const newReps = used.map(r => Object.fromEntries(M.order.map(k => [k, fin(r[k]) ? +r[k] : null])));
+  const reps = base ? [...base.reps, ...newReps] : newReps;
+  const metrics = {}; for (const k of M.order) metrics[k] = med(reps.map(r => r[k]));
   const j = judgeAll(M, metrics, profile.level);
-  const ss = (await S.sessions()).filter(x => motionOf(x).id === M.id), prev = ss[ss.length - 1], today = ymd();
+  const prev = base ? ss.find(x => x.id === base.prevId) : ss[ss.length - 1];
   if (M.order.every(k => M.items[k].ref || j[k] === 'na')) throw new Error(L('この動画では測れませんでした。全身が映るように、真横から撮り直してください。', '이 영상으로는 잴 수 없었어요. 온몸이 나오게 바로 옆에서 다시 찍어 주세요.'));
   const task = pickTask(M, j);
   // "same task again" only counts when about a week has passed
@@ -327,9 +346,14 @@ async function buildSession() {
     }
     if (shots[f]) fixes[k] = f;
   }
-  const s = { v: RULES_V, motion: M.id, id: Date.now(), date: today, level: profile.level, n: used.length, metrics, judge: j, task, repeat, img, dir: ctx.dir, view: ctx.view, slow: ctx.slow,
-    side, shots, fixes, prevId: prev ? prev.id : null, schedule: makeSchedule(M, task, profile.court) };
+  const keepPlan = base && base.task === task;
+  const s = { v: RULES_V, motion: M.id, id: base ? base.id : Date.now(), date: base ? base.date : today, level: profile.level, n: reps.length, reps, videos: (base ? base.videos || 1 : 0) + 1,
+    metrics, judge: j, task, repeat, img, dir: ctx.dir, view: base && base.view !== 'side' ? base.view : ctx.view, slow: !!(ctx.slow || (base && base.slow)),
+    side, shots, fixes, prevId: prev ? prev.id : null, schedule: keepPlan ? base.schedule : makeSchedule(M, task, profile.court) };
   await S.add(s);
+  if (base && !keepPlan) await S.set('done_' + s.id, {});   // a new task means a new plan, so old check marks no longer apply
+  if (queue.length) { batch = { i: batch.i + 1, n: batch.n, id: s.id }; const next = queue.shift(); dropWork(); await go('capture'); analyse(next); return; }
+  batch = { i: 1, n: 1, id: null };
   go('view', s.id);
 }
 
@@ -350,8 +374,8 @@ async function view(id) {
   const ti = Math.max(0, s.schedule.findIndex(d => d.date === today));
   const dayTitle = s.schedule[ti].date === today ? L('今日やること', '오늘 할 일') : L('最初の日にやること', '첫날 할 일');
   const row = k => { const it = ITEMS[k], v = s.metrics[k], jj = s.judge[k];
-    return `<div class="item"><div><div class="n">${it.name()} <span class="tag ${jj}">${LB[jj]}</span></div><div class="msg">${esc(it.fmt(v))}</div><div class="range">${esc(it.ideal(s.level))}</div></div></div>`; };
-  app.innerHTML = `<p class="sub">${md(s.date)} · ${L(`${M.name()}${s.n}${M.unit()}をまとめた結果`, `${M.name()} ${s.n}${M.unit()}를 종합한 결과`)}</p>
+    return `<div class="item"><div><div class="n">${it.name()} <span class="tag ${jj}">${LB[jj]}</span></div><div class="when">${esc(it.when())}</div><div class="msg"><b>${L('あなた', '나')}：</b>${esc(it.fmt(v))}</div><div class="range">${esc(it.ideal(s.level))}</div></div></div>`; };
+  app.innerHTML = `<p class="sub">${md(s.date)} · ${(s.videos > 1 ? L(`動画${s.videos}本・${M.name()}${s.n}${M.unit()}をまとめた結果`, `영상 ${s.videos}개·${M.name()} ${s.n}${M.unit()}를 종합한 결과`) : L(`${M.name()}${s.n}${M.unit()}をまとめた結果`, `${M.name()} ${s.n}${M.unit()}를 종합한 결과`))}</p>
   ${s.view !== 'side' ? `<div class="note">${L('真横からの動画ではないかもしれません。その場合、結果は目安として見てください。', '바로 옆에서 찍은 영상이 아닐 수 있어요. 그렇다면 결과는 참고로만 봐 주세요.')}</div>` : ''}
   <div class="card hero"><div class="k">${s.task === 'keep' ? L('今週は', '이번 주는') : L('今週はこれだけ', '이번 주엔 이것만')}${s.repeat ? L(` · ${s.repeat + 1}週目`, ` · ${s.repeat + 1}주째`) : ''}</div>
   <div class="t">${esc(taskShort(s))}</div><div class="hs">${esc(taskMsg(s))}</div>
@@ -366,12 +390,13 @@ async function view(id) {
   ${others.length ? `<details class="fold card"><summary>${L('次に直すところ', '다음에 고칠 곳')}：${others.map(k => ITEMS[k].name()).join('、')}</summary>
   <p class="msg">${L('今週の課題ができてから、1つずつ取り組みます。', '이번 주 과제가 된 다음에 하나씩 해요.')} ${M.orderNote()}</p>
   ${otherFix.map(({ k, f }) => `<div class="fixc">${f ? `<canvas data-fix="${k}" width="360" height="640"></canvas>` : ''}<div><b>${ITEMS[k].name()}</b> <span class="tag ${s.judge[k]}">${LB[s.judge[k]]}</span><div class="msg">${esc(f ? f.cue : ITEMS[k].msg(s.metrics[k]))}</div></div></div>`).join('')}${otherFix.some(x => x.f) ? legend() : ''}</details>` : ''}
-  <details class="fold card"><summary>${L('くわしい数値を見る', '자세한 수치 보기')}</summary>
-  <img class="frame" src="${s.img}" alt=""><p class="msg">${L('緑の線 = 読み取ったあなたの姿勢', '초록 선 = 읽어 낸 내 자세')}${s.task !== 'keep' ? L('、オレンジ = 今週直すところ', ', 주황 = 이번 주 고칠 곳') : ''}</p>
+  <details class="fold card"><summary>${L('項目ごとの結果を見る', '항목별 결과 보기')}</summary>
+  <img class="frame" src="${s.img}" alt=""><p class="msg">${L('写真の緑の線 = アプリが読み取ったあなたの体の線', '사진의 초록 선 = 앱이 읽어 낸 내 몸의 선')}${s.task !== 'keep' ? L('、オレンジ = 今週直すところ', ', 주황 = 이번 주 고칠 곳') : ''}</p>
+  <p class="msg">${L('「良い」= 目安の範囲内、「あと少し」= 目安の少し外、「直すところ」= 目安から大きく外れています。', '「좋아요」= 기준 범위 안, 「조금만 더」= 기준에서 조금 벗어남, 「고칠 곳」= 기준에서 많이 벗어남.')}${PRIORITY.some(k => /°/.test(ITEMS[k].ideal(s.level)) && s.judge[k] !== 'na') ? ' ' + ANGLE_NOTE() : ''}</p>
   ${PRIORITY.filter(k => s.judge[k] !== 'na').map(row).join('')}
   ${nas.length ? `<p class="msg">${L('今回は測れなかった項目：', '이번엔 못 잰 항목: ')}${nas.map(k => ITEMS[k].name()).join('、')}${isS && nas.includes('elbow') ? L('(横からはラケット側の腕が体に隠れやすいため)', '(옆에서는 라켓 쪽 팔이 몸에 가려지기 쉬워서)') : ''}</p>` : ''}
-  ${isS ? `<p class="msg">${L('基準は、研究データ(ひざ)と一般的なコーチングをもとにした仮の値です。コーチの確認後に確定します。', '기준은 연구 자료(무릎)와 일반적인 코칭을 바탕으로 한 임시 값이에요. 코치 확인 후 확정해요.')}</p>
-  <p class="msg src">${L('ひざの参考：', '무릎 참고: ')}Jacquier-Bret &amp; Gorce (2024), Frontiers in Sports and Active Living</p>` : `<p class="msg">${L('基準は、一般的なコーチングをもとにした仮の値です。コーチの確認後に確定します。打つ瞬間は動きが速く、数値には誤差があります。', '기준은 일반적인 코칭을 바탕으로 한 임시 값이에요. 코치 확인 후 확정해요. 치는 순간은 동작이 빨라서 수치에 오차가 있어요.')}</p>`}</details>
+  ${isS ? `<p class="msg">${L('目安の数字は、ひざは研究データ、それ以外は一般的な指導内容をもとにした仮の値です。コーチに確認してもらってから確定します。', '기준 숫자는 무릎은 연구 자료, 나머지는 일반적인 지도 내용을 바탕으로 한 임시 값이에요. 코치에게 확인받은 뒤 확정해요.')}</p>
+  <p class="msg src">${L('ひざの参考：', '무릎 참고: ')}Jacquier-Bret &amp; Gorce (2024), Frontiers in Sports and Active Living</p>` : `<p class="msg">${L('目安の数字は、一般的な指導内容をもとにした仮の値です。コーチに確認してもらってから確定します。打つ瞬間は動きが速いため、数字には少しずれがあります。', '기준 숫자는 일반적인 지도 내용을 바탕으로 한 임시 값이에요. 코치에게 확인받은 뒤 확정해요. 치는 순간은 동작이 빨라서 숫자가 조금 어긋날 수 있어요.')}</p>`}</details>
   ${isS ? `  <details class="fold card" id="flowd"><summary>${L('お手本の動きを見る', '시범 동작 보기')}</summary>
   <div class="flow1"><canvas id="idealC" width="360" height="480"></canvas></div>
   <div class="phase" id="phName"></div><div class="msg c" id="phTip"></div>
